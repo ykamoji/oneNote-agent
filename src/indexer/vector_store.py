@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_huggingface import HuggingFaceEmbeddings
 
 from src.indexer.chunker import TextChunk
 
@@ -28,12 +28,18 @@ class OneNoteVectorStore:
     def __init__(
         self,
         store_path: str,
-        embedding_model: str = "gemini-2.5-pro",
+        embedding_model: str = "Qwen/Qwen3-Embedding-0.6B",
         top_k: int = 5,
     ):
         self._store_path = store_path
         self._top_k = top_k
-        self._embeddings = GoogleGenerativeAIEmbeddings(model=embedding_model)
+        cache_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".model_cache")
+        self._embeddings = HuggingFaceEmbeddings(
+            model_name=embedding_model,
+            model_kwargs={"device": "mps"},
+            encode_kwargs={"normalize_embeddings": True},
+            cache_folder=cache_dir,
+        )
         self._store: FAISS | None = None
 
     def build(self, chunks: list[TextChunk]) -> None:

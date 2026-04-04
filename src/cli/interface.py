@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 
@@ -8,6 +9,7 @@ from src.graph.graph_client import GraphClient
 from src.indexer.chunker import OneNoteChunker
 from src.indexer.vector_store import OneNoteVectorStore
 from src.onenote.content_parser import OneNoteContentParser
+from dataclasses import asdict
 from src.onenote.onenote_reader import OneNoteReader, PageMetadata
 
 HELP_TEXT = """
@@ -20,6 +22,7 @@ Available commands:
 
 Startup flags:
   --force-fetch   Ignore local page cache and re-fetch all content from Graph API
+  --fetch-graph   Connect to Graph API to discover new pages (offline cache used by default)
 """
 
 BANNER = """
@@ -33,8 +36,13 @@ def run_cli():
     print(BANNER)
 
     force_fetch = "--force-fetch" in sys.argv
+    fetch_graph = "--fetch-graph" in sys.argv
     if force_fetch:
         print("Mode: --force-fetch enabled (ignoring local page cache)\n")
+    if fetch_graph:
+        print("Mode: --fetch-graph enabled (querying Graph API for new pages)\n")
+    else:
+        print("Mode: Offline discovery (using cached metadata if available)\n")
 
     if not os.getenv("ONENOTE_ACCESS_TOKEN"):
         print("ERROR: ONENOTE_ACCESS_TOKEN is not set.")
@@ -46,7 +54,7 @@ def run_cli():
         sys.exit(1)
 
     try:
-        session, reader, vector_store, all_pages = _bootstrap(force_fetch=force_fetch)
+        session, reader, vector_store, all_pages = _bootstrap(force_fetch=force_fetch, fetch_graph=fetch_graph)
     except AuthenticationError as e:
         print(f"\nAuthentication error: {e}")
         sys.exit(1)
@@ -60,7 +68,7 @@ def run_cli():
     _repl_loop(session, reader, vector_store, all_pages, force_fetch=force_fetch)
 
 
-def _bootstrap(force_fetch: bool = False):
+def _bootstrap(force_fetch: bool = False, fetch_graph: bool = False):
     store_path = os.getenv("VECTOR_STORE_PATH", "./data/vector_store")
     chunk_size = int(os.getenv("CHUNK_SIZE", "800"))
     chunk_overlap = int(os.getenv("CHUNK_OVERLAP", "100"))
@@ -88,8 +96,26 @@ def _bootstrap(force_fetch: bool = False):
         vector_store.load()
         stats = vector_store.get_stats()
         print(f"Index loaded: {stats['total_chunks']} chunks | Last built: {stats.get('last_built', 'unknown')}")
-        print("Discovering pages for metadata...")
-        all_pages = reader.discover_all_pages(notebook_name=notebook_name, section_name=section_name)
+        metadata_cache_file = os.path.join(cache_path, "metadata.json")
+        loaded_from_cache = False
+        all_pages = []
+
+        if not fetch_graph and os.path.exists(metadata_cache_file):
+            print("Loading discovered pages from local cache...")
+            with open(metadata_cache_file, "r", encoding="utf-8") as f:
+                cached_data = json.load(f)
+                all_pages = [PageMetadata(**item) for item in cached_data]
+            loaded_from_cache = True
+        elif not os.path.exists(metadata_cache_file):
+            print("No local metadata cache found. Will connect to Graph API...")
+
+        if not loaded_from_cache:
+            print("Discovering pages for metadata...")
+            all_pages = reader.discover_all_pages(notebook_name=notebook_name, section_name=section_name)
+            os.makedirs(cache_path, exist_ok=True)
+            with open(metadata_cache_file, "w", encoding="utf-8") as f:
+                json.dump([asdict(p) for p in all_pages], f, indent=2)
+
         summary = reader.get_summary(all_pages)
         print(f"Scope: {_scope_label(notebook_name, section_name)} — {summary['notebooks']} notebook(s), {summary['sections']} section(s), {summary['pages']} page(s)")
     else:
@@ -124,6 +150,12 @@ def _build_index(
 
     print("Discovering pages...")
     all_pages = reader.discover_all_pages(notebook_name=notebook_name, section_name=section_name)
+    
+    if cache_path:
+        os.makedirs(cache_path, exist_ok=True)
+        with open(os.path.join(cache_path, "metadata.json"), "w", encoding="utf-8") as f:
+            json.dump([asdict(p) for p in all_pages], f, indent=2)
+            
     summary = reader.get_summary(all_pages)
     print(f"Scope: {_scope_label(notebook_name, section_name)} — {summary['notebooks']} notebook(s), {summary['sections']} section(s), {summary['pages']} page(s)")
     print(f"Fetching content for {summary['pages']} pages...")

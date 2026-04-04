@@ -1,5 +1,6 @@
 .env
 cache/
+.model_cache/
 data/
 __pycache__/
 *.pyc
@@ -11,3 +12,4 @@ venv/
 dist/
 build/
 .DS_Store
+.env.example
